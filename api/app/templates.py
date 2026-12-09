@@ -15,7 +15,7 @@ from . import auditoria, criterios as crit
 # incluir_sin_telefono ya no existe (D56): se lee para avisar y se descarta al guardar
 CLAVES_PASOS = ("filtros", "campos", "atributos", "origenes", "incluir_provisoria", "incluir_sin_telefono", "una_por_grupo",
                 "estratificar_por", "estratos_def", "estratos", "n_por_estrato", "reemplazos_por_estrato",
-                "estratos_descartados", "metodo", "orden_sistematico")
+                "estratos_descartados", "metodo", "orden_sistematico", "listas_exclusion")
 
 
 def _solo_pasos(c: dict) -> dict:
@@ -52,6 +52,8 @@ def resumen(c: dict, defs: dict) -> dict:
         filtros.append("origen de los teléfonos")
     if c.get("incluir_provisoria"):
         filtros.append("incluye la base provisoria")
+    if c.get("listas_exclusion"):
+        filtros.append("lista de exclusión de teléfonos")
     if c.get("estratos"):
         total = sum(int(e.get("n", 0)) for e in c["estratos"])
         tamano = f"{total} titulares en {len(c['estratos'])} estratos"

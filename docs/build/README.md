@@ -284,3 +284,19 @@ python docs/build/manual_descubrimiento.py docs/Manual_de_usuario_Base_de_Empres
 ```bash
 soffice --headless --convert-to pdf docs/Manual_de_usuario_Base_de_Empresas.docx --outdir docs
 ```
+
+## Muestras: lista de exclusión de teléfonos (D59)
+
+`capturas_listas.js` saca `88-lista-subida` y `89-lista-invalidos` (el paso 1 de «Nueva muestra» después de subir `LISTA`, con «Ver inválidos» abierto), `90-lista-chips` (el paso 1 con dos listas), `91-marco-lista-exclusion` (el marco con el motivo «en lista de exclusión»), `92-sorteo-excluidas-por-lista` (**sortea una muestra** «Ola 2 sin clientes» en el estudio `ESTUDIO` y saca el informe del sorteo), `93-borrador-listas` (crea una muestra en borrador con la lista `OTRA`) y `94-templates-listas` (la tabla de listas; intenta borrar una lista en uso, así que el 409 en la consola es esperado). Antes sube `OTRA` por la API como «Estudio anterior (oct. 2026)». También baja el CSV «Qué empresas excluyen las listas» y verifica la reproducibilidad. Necesita la demo **recién cargada** y dos Excel con números de la demo: `LISTA`, con una columna «Teléfono», 14 números de empresas en formatos variados (con `+598`, guiones, celulares como celda numérica), uno repetido, dos inválidos (`4567`, «sin número») y uno que no está en la base; y `OTRA`, con una columna «telefono» y 6 números. `manual_listas.py` actualiza el paso 1 de la guía 7, agrega la guía 35 y un término al glosario; se aplica después de `manual_descubrimiento.py` y después se regenera el PDF:
+
+```bash
+BASE=http://localhost:8080 ESTUDIO=1 LISTA=no_llamar_cliente.xlsx OTRA=estudio_anterior.xlsx node docs/build/capturas_listas.js docs/manual/img
+```
+
+```bash
+python docs/build/manual_listas.py docs/Manual_de_usuario_Base_de_Empresas.docx docs/manual/img
+```
+
+```bash
+soffice --headless --convert-to pdf docs/Manual_de_usuario_Base_de_Empresas.docx --outdir docs
+```

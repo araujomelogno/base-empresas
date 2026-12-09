@@ -3,13 +3,13 @@
 // paso 3: tamaño por estrato. Un template guarda los pasos 1 a 3 y se aplica con un clic.
 import * as api from '../api.js';
 import { $, $$, esc, main, toast, num, fechaHora, est, etiqueta, pageHeader, stats, tabla, card, modal, confirmar,
-  chips, activarChips, chipsSel, conEspera, hayEspera } from '../ui.js';
+  chips, activarChips, chipsSel, conEspera, hayEspera, pedirTexto } from '../ui.js';
 
 // D56: métodos de sorteo
 export const METODOS = { aleatorio: 'Aleatorio simple', sistematico_ciiu: 'Sistemático por CIIU' };
 const MOTIVO = { sin_telefono_discable: 'sin teléfono discable', enfriamiento: 'enfriamiento', muestra_activa: 'en muestra activa',
   no_llamar: 'no llamar', naturaleza_excluida: 'naturaleza excluida', cerrada: 'empresa cerrada', baja: 'dada de baja',
-  filtro_origen: 'sin teléfono del origen elegido' };
+  filtro_origen: 'sin teléfono del origen elegido', lista_exclusion: 'en lista de exclusión' };
 export const motivoTexto = (k) => MOTIVO[k] || etiqueta(k);
 
 const MODOS_TEXTO = [['contiene', 'Contiene…'], ['valores', 'Es uno de…'], ['con', 'Tiene dato'], ['sin', 'No tiene dato']];
@@ -17,8 +17,14 @@ const SIN = '(sin dato)';
 
 function nombreDato(datos, k) { return (datos[k] || {}).nombre || k; }
 
+// D59: «lista A (1.234 números), lista B (56)». listas: [{id, nombre, n_numeros}] (las de la API o las del resultado)
+export function textoListas(ids, listas) {
+  const por = Object.fromEntries((listas || []).map(l => [l.id, l]));
+  return (ids || []).map(i => por[i] ? `${por[i].nombre} (${num(por[i].n_numeros)} número${por[i].n_numeros === 1 ? '' : 's'})` : `lista #${i}`).join(', ');
+}
+
 // Resumen legible de los criterios de una muestra o un template
-export function criteriosTexto(c, datosLista, origenes) {
+export function criteriosTexto(c, datosLista, origenes, listas) {
   const datos = Object.fromEntries((datosLista || []).map(d => [d.clave, d]));
   const nombreO = Object.fromEntries((origenes || []).map(o => [o.codigo, o.nombre]));
   const f = (s) => s.tiene_dato !== undefined ? (s.tiene_dato ? 'tiene dato' : 'sin dato')
@@ -29,6 +35,7 @@ export function criteriosTexto(c, datosLista, origenes) {
   Object.entries(c.atributos || {}).forEach(([k, s]) => partes.push(`${nombreDato(datos, 'atributo.' + k)}: ${f(s)}`));
   if ((c.origenes || []).length) partes.push(`teléfonos de: ${c.origenes.map(o => nombreO[o] || o).join(', ')}`);
   if (c.incluir_provisoria) partes.push('incluye la base provisoria');
+  if ((c.listas_exclusion || []).length) partes.push(`excluye empresas con teléfonos de: ${textoListas(c.listas_exclusion, listas)}`);
   if (c.incluir_sin_telefono) partes.push('incluía empresas sin teléfono (opción anterior a noviembre de 2026)');
   if (c.una_por_grupo) partes.push('una empresa por grupo económico');
   if (c.metodo && c.metodo !== 'aleatorio') partes.push(`sorteo ${(METODOS[c.metodo] || c.metodo).toLowerCase()}`);
@@ -49,7 +56,7 @@ function estadoDe(c = {}) {
     una_por_grupo: Object.keys(c).length ? !!c.una_por_grupo : true,
     por: [...(c.estratificar_por || [])], defs: JSON.parse(JSON.stringify(c.estratos_def || {})), tamanos: {},
     n_todos: c.n_por_estrato ?? '', r_todos: c.n_por_estrato != null ? (c.reemplazos_por_estrato || 0) : '',
-    template_estratos: (c.estratos || []).map(e => e.estrato) };
+    template_estratos: (c.estratos || []).map(e => e.estrato), listas: [...(c.listas_exclusion || [])] };
   Object.entries(c.campos || {}).forEach(([k, s]) => { st.filtros[k] = { ...s }; });
   Object.entries(c.atributos || {}).forEach(([k, s]) => { st.filtros['atributo.' + k] = { ...s }; });
   (c.estratos || []).forEach(e => { st.tamanos[e.estrato] = { n: +e.n || 0, r: +e.reemplazos || 0 }; });
@@ -57,11 +64,71 @@ function estadoDe(c = {}) {
   return st;
 }
 
+// ── D59 · «Excluir empresas con estos teléfonos»: subir listas en Excel o CSV, o elegir una ya subida ──
+// el: contenedor; ids: las listas elegidas; todas: GET /listas-exclusion; onCambio(ids) al agregar, quitar o renombrar.
+export function widgetListas(el, { ids = [], todas = [], onCambio = () => {}, soloLectura = false, titulo = true } = {}) {
+  let sel = [...ids], res = '';
+  const meta = (i) => todas.find(l => l.id === i) || { id: i, nombre: `lista #${i}`, n_numeros: 0 };
+  const pintar = () => {
+    const otras = todas.filter(l => !sel.includes(l.id));
+    el.innerHTML = `<div class="form-group ${titulo ? 'mt' : ''}">${titulo ? '<label>Excluir empresas con estos teléfonos</label>' : ''}
+      ${sel.length ? `<div class="chips chips-listas mb">${sel.map(i => { const l = meta(i); return `<span class="chip on" title="Subida por ${esc(l.creada_por || '—')}${l.creada ? ' el ' + fechaHora(l.creada) : ''}">
+        ${esc(l.nombre)} · ${num(l.n_numeros)} número${l.n_numeros === 1 ? '' : 's'}
+        <a class="link" href="javascript:void 0" data-lista-bajar="${i}" title="Descargar los números">⬇</a>
+        ${soloLectura ? '' : `<a class="link" href="javascript:void 0" data-lista-ren="${i}" title="Cambiar el nombre">✎</a>
+        <span data-lista-quitar="${i}" style="cursor:pointer" title="Quitar">×</span>`}</span>`; }).join(' ')}</div>` : '<p class="small muted">Ninguna lista: no se excluye a nadie por teléfono.</p>'}
+      ${soloLectura ? '' : `<div class="gap"><button class="btn btn-outline btn-sm" data-lista-subir>Subir lista (Excel o CSV)</button>
+        <input type="file" data-lista-archivo accept=".xlsx,.xls,.csv" hidden />
+        ${otras.length ? `<select class="fselect" data-lista-elegir style="width:auto;max-width:340px"><option value="">Elegir una lista existente…</option>${otras.map(l =>
+          `<option value="${l.id}">${esc(l.nombre)} · ${num(l.n_numeros)} números · ${fechaHora(l.creada)} · ${esc(l.creada_por)}</option>`).join('')}</select>` : ''}</div>`}
+      <div data-lista-res>${res}</div>
+      <div class="field-hint">Una empresa con alguno de estos números, en cualquiera de sus teléfonos, queda no sorteable con el motivo «en lista de exclusión».
+        Se lee la columna teléfono, número, tel o celular (si no hay, la primera) de la primera hoja; hasta 100.000 números y 10 MB.</div></div>`;
+    const cambiar = (nuevos) => { sel = nuevos; res = ''; pintar(); onCambio(sel); };
+    $$('[data-lista-quitar]', el).forEach(b => b.onclick = () => cambiar(sel.filter(i => i !== +b.dataset.listaQuitar)));
+    $$('[data-lista-bajar]', el).forEach(b => b.onclick = () => api.descargar(`/listas-exclusion/${b.dataset.listaBajar}/numeros.csv`).catch(e => toast(e.message, 'err')));
+    $$('[data-lista-ren]', el).forEach(b => b.onclick = async () => {
+      const nombre = await pedirTexto('Nombre de la lista', 'Nombre', { placeholder: meta(+b.dataset.listaRen).nombre });
+      if (!nombre) return;
+      try {
+        const l = await api.patch(`/listas-exclusion/${b.dataset.listaRen}`, { nombre });
+        Object.assign(meta(l.id), l); pintar(); onCambio(sel);
+      } catch (e) { toast(e.message, 'err'); }
+    });
+    if ($('[data-lista-elegir]', el)) $('[data-lista-elegir]', el).onchange = (ev) => { if (ev.target.value) cambiar([...sel, +ev.target.value]); };
+    if ($('[data-lista-subir]', el)) $('[data-lista-subir]', el).onclick = () => $('[data-lista-archivo]', el).click();
+    if ($('[data-lista-archivo]', el)) $('[data-lista-archivo]', el).onchange = async (ev) => {
+      const archivo = ev.target.files[0];
+      ev.target.value = '';
+      if (!archivo) return;
+      const r = await conEspera($('[data-lista-subir]', el), 'Leyendo la lista…', () => api.upload('/listas-exclusion', archivo));
+      if (!r) return;
+      todas.unshift(r);
+      cambiar([...sel, r.id]);
+      res = resultadoLista(r); pintar();
+    };
+  };
+  pintar();
+  return { ids: () => [...sel], set: (nuevos) => { sel = [...nuevos]; res = ''; pintar(); } };
+}
+
+// Recuadro con el resultado de una subida: filas, válidos, inválidos, repetidos y cuántos están en la base
+function resultadoLista(r) {
+  const inv = r.invalidos || [];
+  return `<div class="alert ${inv.length ? 'alert-warn' : 'alert-success'} mt" data-lista-resultado><div>
+    <strong>«${esc(r.nombre)}»: ${num(r.filas)} filas leídas · ${num(r.n_numeros)} números válidos · ${num(r.n_invalidos)} inválido${r.n_invalidos === 1 ? '' : 's'} · ${num(r.repetidos)} repetido${r.repetidos === 1 ? '' : 's'}</strong>${r.filas_repetidas > r.repetidos ? ` <span class="small muted">(${num(r.filas_repetidas)} filas de más)</span>` : ''}
+    <div>De los válidos, <strong>${num(r.en_base)}</strong> están en la base, vinculados a <strong>${num(r.empresas)}</strong> empresa${r.empresas === 1 ? '' : 's'}.
+      ${r.columna ? `Columna leída: «${esc(r.columna)}».` : 'Se leyó la primera columna.'}</div>
+    ${inv.length ? `<details class="mt"><summary>Ver inválidos (${num(r.n_invalidos)})</summary>${tabla([{ t: 'Fila', cls: 'num', k: 'fila' }, { t: 'Valor', f: x => `<span class="mono">${esc(x.valor)}</span>` }, { t: 'Motivo', k: 'motivo' }], inv)}
+      ${r.invalidos_recortados ? `<div class="small muted">Se muestran los primeros ${num(inv.length)}.</div>` : ''}<div class="small muted">Los inválidos no se guardan.</div></details>` : ''}</div></div>`;
+}
+
 export async function asistente(ctx, { estudioId = null, templateId = null, params = new URLSearchParams() } = {}) {
   const editarTemplate = estudioId === null;
-  const [e, ds, origenes, plantillas] = await Promise.all([
+  const [e, ds, origenes, plantillas, listas] = await Promise.all([
     editarTemplate ? null : api.get('/estudios/' + estudioId), api.get('/muestras/datos-sorteo'),
-    api.get('/origenes-telefono', { activos: true }), ctx.puede('jefe') ? api.get('/muestra-templates', { activos: true }) : []]);
+    api.get('/origenes-telefono', { activos: true }), ctx.puede('jefe') ? api.get('/muestra-templates', { activos: true }) : [],
+    ctx.puede('jefe') ? api.get('/listas-exclusion').catch(() => []) : []]);
   const datos = Object.fromEntries(ds.datos.map(d => [d.clave, d]));
   const natNombre = Object.fromEntries(ds.naturalezas.map(n => [n.codigo, n.nombre]));
   const valoresCache = {};
@@ -77,7 +144,7 @@ export async function asistente(ctx, { estudioId = null, templateId = null, para
         `<option value="${t.id}">${esc(t.nombre)}${t.descripcion ? ' — ' + esc(t.descripcion) : ''}</option>`).join('')}</select>
       <span class="small muted">Completa los pasos 1 a 3; todo se puede ajustar antes de sortear.</span></div></div></div>` : '') +
     `<div id="m-template-avisos"></div>` +
-    `<div class="grid-2">${card('1 · Filtros', '<div id="m-paso1"></div>')}${card('2 · Estratos', '<div id="m-paso2"></div>')}</div><div id="m-estratos"></div>`;
+    `<div class="grid-2">${card('1 · Filtros', '<div id="m-paso1"></div><div id="m-listas"></div>')}${card('2 · Estratos', '<div id="m-paso2"></div>')}</div><div id="m-estratos"></div>`;
 
   // ── Opciones agrupadas para «+ Agregar» (campos de la empresa y atributos) con buscador ──
   const selectorDatos = (id, usados, texto) => {
@@ -242,6 +309,7 @@ export async function asistente(ctx, { estudioId = null, templateId = null, para
     st.por.forEach(k => { if (st.defs[k]) c.estratos_def[k] = st.defs[k]; });
     if (st.incluir_provisoria) c.incluir_provisoria = true;
     if (st.una_por_grupo) c.una_por_grupo = true;
+    if (st.listas.length) c.listas_exclusion = st.listas;
     if ($('#m-metodo')) st.metodo = $('#m-metodo').value;
     if (st.metodo && st.metodo !== 'aleatorio') c.metodo = st.metodo;
     if (conTamanos) {
@@ -277,12 +345,18 @@ export async function asistente(ctx, { estudioId = null, templateId = null, para
     $('#m-marco-res').innerHTML = stats([[r.universo, 'Cumplen filtros', 's-total'], [r.marco, 'Sorteables', 's-ok'],
       [r.universo - r.marco, 'No sorteables', 's-bad']]) +
       (ex.length ? `<div class="small"><strong>No sorteables por motivo</strong> (una empresa puede tener varios): ${ex.map(([k, n]) => `${esc(motivoTexto(k))} <strong>${num(n)}</strong>`).join(' · ')}
-        · <a class="link" href="javascript:void 0" id="m-no-sorteables">Descargar no sorteables</a></div>` : '') +
+        · <a class="link" href="javascript:void 0" id="m-no-sorteables">Descargar no sorteables</a>${r.exclusiones.lista_exclusion ? `
+        · <a class="link" href="javascript:void 0" id="m-excluidas-lista">Qué empresas excluyen las listas</a>` : ''}</div>` : '') +
       (r.avisos || []).map(a => `<div class="alert alert-warn mt"><span>${esc(a)}</span></div>`).join('');
     if ($('#m-no-sorteables')) $('#m-no-sorteables').onclick = (ev) => {
       leerPaso1(); leerPaso2();
       return conEspera(ev.target, 'Preparando la lista de no sorteables…',
         () => api.descargar('/muestras/marco/no-sorteables.csv', null, criterios(false)));
+    };
+    if ($('#m-excluidas-lista')) $('#m-excluidas-lista').onclick = (ev) => {
+      leerPaso1(); leerPaso2();
+      return conEspera(ev.target, 'Preparando la lista de excluidas…',
+        () => api.descargar('/muestras/marco/excluidas-por-lista.csv', null, criterios(false)));
     };
     pintarPaso3(r);
   }
@@ -413,12 +487,15 @@ export async function asistente(ctx, { estudioId = null, templateId = null, para
     avisosTemplate = ap.avisos;
     $('#m-template-avisos').innerHTML = avisosTemplate.length
       ? `<div class="alert alert-warn mb"><div><strong>El template usa cosas que ya no existen:</strong><ul class="aviso-lista">${avisosTemplate.map(a => `<li>${esc(a)}</li>`).join('')}</ul></div></div>` : '';
-    pintarPaso1(); pintarPaso2(); mostrarMarco(ap.marco);
+    pintarPaso1(); pintarListas(); pintarPaso2(); mostrarMarco(ap.marco);
   };
-  pintarPaso1(); pintarPaso2();
+  // D59: listas de exclusión (fuera de #m-paso1 para que el recuadro de la subida no se pierda al cambiar un filtro)
+  const pintarListas = () => widgetListas($('#m-listas'), { ids: st.listas, todas: listas,
+    onCambio: (ids) => { st.listas = ids; marcarViejo(); } });
+  pintarPaso1(); pintarListas(); pintarPaso2();
   if ($('#m-template')) $('#m-template').onchange = async (ev) => {
     if (ev.target.value) await aplicarTemplate(ev.target.value);
-    else { template = null; st = estadoDe({}); $('#m-template-avisos').innerHTML = ''; $('#m-estratos').innerHTML = ''; pintarPaso1(); pintarPaso2(); }
+    else { template = null; st = estadoDe({}); $('#m-template-avisos').innerHTML = ''; $('#m-estratos').innerHTML = ''; pintarPaso1(); pintarListas(); pintarPaso2(); }
   };
   const inicial = templateId || params.get('template');
   if (inicial) {
@@ -430,11 +507,12 @@ export async function asistente(ctx, { estudioId = null, templateId = null, para
 
 // ── Templates de sorteo (jefe y administrador) ──
 export async function lista(ctx) {
-  const [ts, ds, origenes] = await Promise.all([api.get('/muestra-templates'), api.get('/muestras/datos-sorteo'), api.get('/origenes-telefono')]);
+  const [ts, ds, origenes, listas] = await Promise.all([api.get('/muestra-templates'), api.get('/muestras/datos-sorteo'), api.get('/origenes-telefono'),
+    api.get('/listas-exclusion').catch(() => [])]);
   main().innerHTML = pageHeader('Templates', 'de sorteo', 'Filtros, estratos y tamaños guardados para reusar en la próxima ola o en otro estudio. Las muestras guardan su propia copia: editar un template no cambia las muestras que ya lo usaron.') +
     card(`${num(ts.length)} templates`, tabla([
       { t: 'Template', f: t => `<span class="td-strong">${esc(t.nombre)}</span>${t.activo ? '' : ` ${est('pendiente', 'inactivo')}`}<div class="small muted">${esc(t.descripcion || '')}</div>` },
-      { t: 'Filtros y estratos', f: t => `<div class="small">${criteriosTexto(t.criterios, ds.datos, origenes)}</div>` },
+      { t: 'Filtros y estratos', f: t => `<div class="small">${criteriosTexto(t.criterios, ds.datos, origenes, listas)}</div>` },
       { t: 'Tamaño', f: t => esc(t.resumen.tamano) },
       { t: 'Usado', cls: 'num', f: t => num(t.veces_usado) },
       { t: 'Última muestra', f: t => t.ultima_muestra_id ? `<a class="link" href="#/muestras/${t.ultima_muestra_id}">${esc(t.ultima_muestra)}</a><div class="small muted">${esc(t.ultima_muestra_estudio)}</div>` : '—' },
@@ -443,7 +521,21 @@ export async function lista(ctx) {
         <button class="btn btn-outline btn-sm" data-dup="${t.id}">Duplicar</button>
         <button class="btn btn-outline btn-sm" data-act="${t.id}" data-v="${t.activo ? '0' : '1'}">${t.activo ? 'Desactivar' : 'Activar'}</button>
         ${t.veces_usado ? '' : `<button class="btn btn-outline btn-sm btn-del" data-del="${t.id}">Borrar</button>`}</div>` },
-    ], ts, 'Todavía no hay templates. Se crean desde el paso 3 de «Nueva muestra» o desde el detalle de una muestra.'), '', true);
+    ], ts, 'Todavía no hay templates. Se crean desde el paso 3 de «Nueva muestra» o desde el detalle de una muestra.'), '', true) +
+    // D59: las listas de exclusión de teléfonos (se suben en el paso 1; acá se bajan o se borran)
+    card(`Listas de exclusión de teléfonos · ${num(listas.length)}`, tabla([
+      { t: 'Lista', f: l => `<span class="td-strong">${esc(l.nombre)}</span><div class="small muted">${esc(l.archivo || '')}</div>` },
+      { t: 'Números', cls: 'num', f: l => num(l.n_numeros) },
+      { t: 'Inválidos', cls: 'num', f: l => num(l.n_invalidos) },
+      { t: 'Subida', f: l => `<span class="small">${fechaHora(l.creada)}<div class="muted">${esc(l.creada_por)}</div></span>` },
+      { t: '', f: l => `<div class="td-actions"><button class="btn btn-outline btn-sm" data-lbajar="${l.id}">Descargar números</button>
+        <button class="btn btn-outline btn-sm btn-del" data-lborrar="${l.id}">Borrar</button></div>` },
+    ], listas, 'Todavía no hay listas. Se suben en el paso 1 de «Nueva muestra», en «Excluir empresas con estos teléfonos».'), '', true);
+  $$('[data-lbajar]').forEach(b => b.onclick = () => api.descargar(`/listas-exclusion/${b.dataset.lbajar}/numeros.csv`));
+  $$('[data-lborrar]').forEach(b => b.onclick = async () => {
+    if (!await confirmar('Borrar lista de exclusión', 'Se borra la lista con sus números. No se puede borrar mientras la use una muestra o un template.', 'Borrar', 'btn-danger')) return;
+    try { await api.del('/listas-exclusion/' + b.dataset.lborrar); toast('Lista borrada', 'ok'); lista(ctx); } catch (e) { toast(e.message, 'err'); }
+  });
   $$('[data-dup]').forEach(b => b.onclick = async () => { await api.post(`/muestra-templates/${b.dataset.dup}/duplicar`); toast('Template duplicado', 'ok'); lista(ctx); });
   $$('[data-act]').forEach(b => b.onclick = async () => { await api.put(`/muestra-templates/${b.dataset.act}`, { activo: b.dataset.v === '1' }); lista(ctx); });
   $$('[data-del]').forEach(b => b.onclick = async () => {

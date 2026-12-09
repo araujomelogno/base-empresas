@@ -66,6 +66,7 @@ Estado de cada decisión: **Vigente** (aplicada en el código), **Provisoria** (
 | D56 | Armado de muestras: aviso de espera, Excel de tamaños, marco con total, sorteables y no sorteables por estrato, sin «Incluir empresas sin teléfono» y sorteo sistemático por CIIU con reemplazo vecino | Vigente (26/11/2026) |
 | D57 | Enriquecimiento: Brave con `country=ALL`, el motivo de cada error de proveedor visible en la pantalla y un paso 5 opcional de búsqueda web con Claude que solo acepta teléfonos verificados en la página citada | Vigente (26/11/2026) |
 | D58 | Descubrimiento: «Qué aporta» cada coincidencia (dato por dato, simulando la regla de supervivencia), «No guardar» por defecto si no aporta, filtro y «Omitir las que no aportan», «Qué se agregó» después de confirmar, CSV del preview y enlace al lote en la ficha | Vigente (26/11/2026) |
+| D59 | Muestras: excluir empresas por una lista de teléfonos subida en Excel o CSV (si cualquiera de sus teléfonos está en la lista, la empresa entera queda no sorteable con el motivo «en lista de exclusión»); las listas son inmutables y se guardan con la muestra y con el template | Vigente (09/12/2026) |
 
 ## D01 — Cloud SQL Postgres como núcleo
 
@@ -920,6 +921,52 @@ La configuración inicial usa 6 meses de enfriamiento desde el último contacto 
 **Descartado.**
 - Elegir dato por dato qué completar, y aplicar departamento y localidad al completar (P2 de la spec).
 - La misma columna en el enriquecimiento (P2).
+
+## D59 — Muestras: lista de exclusión de teléfonos
+
+**Contexto.** A veces una muestra no tiene que llamar a ciertos números: los que se usaron en otro estudio fuera del sistema, los que pidió un cliente o una lista de «no llamar». No había forma de cargarlos en el armado: había que sortear y después buscar y borrar ítems a mano, lo que además rompía la limpieza del sorteo. Ver `specs/SPEC_muestras_lista_exclusion_telefonos.md`.
+
+**Decisiones de Germán Araújo.**
+- Si **cualquiera** de los teléfonos de una empresa está en la lista, se excluye la empresa entera (no solo el número).
+- La lista se guarda con la muestra y con los templates.
+- En el marco, las empresas excluidas aparecen como **no sorteables**, con el motivo «en lista de exclusión».
+
+**Decisión.**
+
+1. **Lectura del archivo (L1).** `listas_exclusion.leer`:
+   - `.xlsx` (openpyxl, solo lectura), `.xls` (xlrd, dependencia nueva) o `.csv` (`;` o `,`, con la misma decodificación que las cargas). Primera hoja.
+   - **Columna:** la que se llama teléfono, número, tel o celular, sin mayúsculas ni tildes; si ninguna, la primera. Si la primera fila ya es un número válido, se toma como dato (archivo sin encabezado).
+   - **Normalización:** `telefonos.normalizar`, la misma regla que las cargas. Antes, las celdas numéricas pasan a texto sin decimales ni notación científica (`99123456.0`, `9.9123456E+07` → `99123456`), y a un número de 8 dígitos que empieza con 9 se le agrega el 0. Se guarda el E.164; vale todo número que la regla normaliza (fijo, celular, especial o internacional).
+   - **Conteos:** filas leídas (sin el encabezado ni las vacías), números válidos sin repetir, inválidos (fila, valor y motivo de `normalizar`; no se guardan), **repetidos = números que aparecen más de una vez** (el ejemplo de la spec, tres formas del mismo celular, da 1) y además `filas_repetidas` (las filas de más), para que cierre la cuenta: filas = válidos + inválidos + filas de más.
+   - **Límites:** 10 MB (413) y 100.000 números (413). Un archivo sin ningún número válido se rechaza (422).
+2. **Guardado (L2).** Migración `0024_listas_exclusion.sql`:
+   - `lista_exclusion` (`id`, `nombre`, `archivo`, `n_numeros`, `n_invalidos`, `n_repetidos`, `n_filas`, `creada`, `creada_por`) y `lista_exclusion_numero` (`lista_id`, `e164`), clave (`lista_id`, `e164`), índice por `e164`, borrado en cascada. Los números se insertan con `COPY`.
+   - **Inmutables:** subir otro archivo crea otra lista. Solo el nombre se puede cambiar (`PATCH`, auditado).
+   - **Criterios:** `criterios.listas_exclusion = [id, …]`, validado en `criterios.validar` como el resto: una lista que no existe se rechaza (422) o, al aplicar un template, se saca con el aviso «Se quitó la lista de exclusión #N: ya no existe». La clave se guarda solo si hay listas: los criterios de las muestras viejas no cambian. Los templates la guardan (`CLAVES_PASOS`).
+   - **Borrado:** no se puede mientras la use una muestra (de cualquier estado) o un template; el 409 nombra cuáles (hasta 3 de cada uno y «y N más»). Si la muestra se borra, la lista queda libre.
+   - **Endpoints** (rol jefe, como crear una muestra): `POST /listas-exclusion` (multipart, con `nombre` opcional), `GET /listas-exclusion` (P1, para elegir una ya subida), `GET /listas-exclusion/{id}` (conteos y usos, sin los números), `PATCH` (nombre), `DELETE`, `GET /listas-exclusion/{id}/numeros.csv` (E.164 y formato nacional).
+   - **Muestra en borrador:** `PUT /muestras/{id}/listas-exclusion` cambia solo esa clave de los criterios (409 si ya se sorteó).
+   - **Auditoría:** `lista_exclusion.crear` (nombre, archivo y conteos), `lista_exclusion.renombrar`, `lista_exclusion.borrar` y `muestra.listas_exclusion` (ids). **Nunca los números** (test).
+3. **Exclusión (L3).** Regla nueva `lista_exclusion` en `calcular_marco`, junto a `_filtro_origen`, así vale para el marco, «Descargar no sorteables», el Excel de tamaños y el sorteo:
+   - **Una consulta por armado**, desde los números de las listas hacia los vínculos: `lista_exclusion_numero → telefono (e164) → telefono_vinculo`. Cuenta **cualquier vínculo**, en cualquier estado (también «no corresponde», «intermediario», «inexistente»). Las empresas que devuelve y están en el universo suman la regla a sus bloqueos.
+   - Se usa la consulta desde las listas y no `v.empresa_id = ANY(universo)` como proponía la spec: con el universo de toda la base, el arreglo de 193.000 ids pesa más que la consulta. Con 193.000 empresas, 250.000 vínculos y una lista de 100.000 números tarda 0,4 s (límite: 5 s).
+   - **Al ver el marco y al sortear** se recalcula: si entre una cosa y la otra se vincula un número de la lista a otra empresa, esa también queda afuera.
+   - **Sorteo:** las excluidas no entran al snapshot, así que «Verificar reproducibilidad» no cambia. `resultado.exclusiones.lista_exclusion` dice cuántas empresas excluyó y `resultado.listas_exclusion`, qué listas (id, nombre, cantidad de números).
+4. **Pantalla (L4).**
+   - **Paso 1** (y la edición de templates): sección **Excluir empresas con estos teléfonos** con **Subir lista (Excel o CSV)**, **Elegir una lista existente** (P1: nombre, cantidad, fecha y quién la subió), un chip por lista (descargar ⬇, renombrar ✎, quitar ×) y el recuadro con el resultado de la subida y **Ver inválidos**. Mientras se lee, el aviso de espera «Leyendo la lista…». Agregar o quitar una lista marca el marco como desactualizado.
+   - **Marco:** el motivo «en lista de exclusión» (en `sorteo.js` y `ui.js`) y, si excluyó a alguien, **Qué empresas excluyen las listas** (P1): CSV con RUT, razón social, estrato, el número que coincidió y la lista (`POST /muestras/marco/excluidas-por-lista.csv`).
+   - **Resumen de criterios** (muestras y templates): «excluye empresas con teléfonos de: lista A (1.234 números), lista B (56 números)». El Excel de tamaños agrega la misma línea.
+   - **Detalle de la muestra:** «Excluidas por lista: N empresas» con cada lista y su enlace para bajar los números; en **borrador**, una tarjeta con la misma sección para cambiar las listas antes de sortear.
+   - **Templates de sorteo:** una tabla **Listas de exclusión de teléfonos** para bajar los números o borrar una lista.
+
+**Riesgos aceptados.**
+- **Un número compartido excluye a muchas empresas.** Un intermediario (un estudio contable, una central) vinculado a varias empresas las excluye a todas, porque cuenta cualquier vínculo. Es lo que se decidió («cualquiera de sus teléfonos, en cualquier estado»); el recuadro de la subida dice a cuántas empresas están vinculados los números y el CSV de excluidas lo muestra empresa por empresa.
+- **Un número que no está en la base no excluye a nadie hoy**, pero sí a la empresa a la que se le vincule antes del sorteo (la regla se recalcula al sortear).
+- **La lista no se versiona por muestra:** como es inmutable, la muestra guarda solo el id. Mientras una muestra la use, no se puede borrar.
+
+**Descartado.**
+- Excluir solo el número y seguir sorteando la empresa con sus otros teléfonos (decisión de Germán).
+- Excluir por RUT o razón social, una lista global de «no llamar» y listas de inclusión (P2 de la spec).
 
 ## Preguntas abiertas que heredan del PRD
 

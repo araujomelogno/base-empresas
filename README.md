@@ -32,6 +32,7 @@ Registro maestro de empresas por RUT del que salen muestras aleatorias y auditab
 | Despliegue del armado de muestras (marco con sorteables y no sorteables, Excel de tamaños y sorteo sistemático por CIIU) | [`docs/despliegue_muestras_sistematico.md`](docs/despliegue_muestras_sistematico.md) |
 | Despliegue del enriquecimiento con Brave sin país, el motivo de cada error en la pantalla y la búsqueda web con Claude | [`docs/despliegue_brave_claude_web.md`](docs/despliegue_brave_claude_web.md) |
 | Despliegue de «Qué aporta» en el descubrimiento (qué agrega cada coincidencia antes y después de confirmar) | [`docs/despliegue_descubrimiento_aporta.md`](docs/despliegue_descubrimiento_aporta.md) |
+| Despliegue de las listas de exclusión de teléfonos en las muestras (subir un Excel o CSV con números para que no salgan sorteadas las empresas que los tienen) | [`docs/despliegue_listas_exclusion.md`](docs/despliegue_listas_exclusion.md) |
 | Despliegue del rendimiento con una base grande (disponibilidad guardada, resumen precalculado, total estimado, ANALYZE automático y 503 claros) | [`docs/despliegue_rendimiento.md`](docs/despliegue_rendimiento.md) |
 
 ## Estructura

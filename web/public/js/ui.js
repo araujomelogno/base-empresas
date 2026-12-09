@@ -47,7 +47,7 @@ const ETIQUETAS = {
   contacto_telefono: 'contacto relacionado con el número', atributos_contacto: 'atributos de contacto', contacto_nuevo: 'contacto nuevo', empresa_cerrada: 'empresa marcada cerrada',
   calidad_sin_telefono: 'calidad informada sin teléfono usado', intermediario_confirmado: 'intermediario confirmado por la sala',
   ultimo_contacto_efectivo: 'último contacto efectivo actualizado', total_excluidas: 'total excluidas (sin repetir)',
-  baja: 'dada de baja', cerrada: 'empresa cerrada', filtro_origen: 'filtro de origen del teléfono',
+  baja: 'dada de baja', cerrada: 'empresa cerrada', filtro_origen: 'filtro de origen del teléfono', lista_exclusion: 'en lista de exclusión',
   descartada: 'descartada', deshecha: 'deshecha', sin_dato: 'sin dato', cancelada: 'cancelada', trabada: 'trabada',
 };
 // Etiquetas por tipo de objeto: un mismo valor puede significar cosas distintas según la entidad

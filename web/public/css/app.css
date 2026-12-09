@@ -420,3 +420,7 @@ details.motivos summary { cursor: pointer; text-decoration: underline dotted; li
 details.motivos summary::-webkit-details-marker { display: none; }
 .modal-backdrop.espera { z-index: 200; }
 .chips-aporta { display: flex; flex-wrap: wrap; gap: 4px 6px; align-items: center; }
+
+/* D59: chips de las listas de exclusión, con acciones (descargar, renombrar, quitar) visibles sobre el naranja */
+.chips-listas .chip a.link, .chips-listas .chip [data-lista-quitar] { color: inherit; text-decoration: none; margin-left: 6px; opacity: 0.9; }
+.chips-listas .chip a.link:hover, .chips-listas .chip [data-lista-quitar]:hover { opacity: 1; }

@@ -6,9 +6,11 @@ import json
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import Response
+from psycopg.types.json import Jsonb
 from pydantic import BaseModel
 
-from .. import borrado, config, criterios as crit, exportacion, muestras, tamanos_excel, tareas, templates
+from .. import (auditoria, borrado, config, criterios as crit, exportacion, listas_exclusion, muestras, tamanos_excel,
+               tareas, templates)
 from ..auth import Usuario, requiere, usuario_actual
 from ..db import conexion, get_conn
 
@@ -261,7 +263,8 @@ def _excel(conn, criterios: dict, estratos: list[dict], estudio: str | None, nom
     lineas = [f"Filtros: {', '.join(r['filtros']) or 'ninguno (toda la base)'}",
               f"Estratos: {' × '.join(r['estratos']) or 'un único estrato «Total»'}",
               "Incluye la base provisoria" if criterios.get("incluir_provisoria") else "Solo la base definitiva",
-              "Como máximo una empresa por grupo económico" if criterios.get("una_por_grupo") else ""]
+              "Como máximo una empresa por grupo económico" if criterios.get("una_por_grupo") else "",
+              _texto_listas(conn, criterios.get("listas_exclusion"))]
     tam = {e["estrato"]: (int(e.get("n", 0)), int(e.get("reemplazos", 0))) for e in criterios.get("estratos") or []}
     if not tam and criterios.get("n_por_estrato") is not None:
         tam = {e["estrato"]: (int(criterios["n_por_estrato"]), int(criterios.get("reemplazos_por_estrato") or 0))
@@ -270,6 +273,14 @@ def _excel(conn, criterios: dict, estratos: list[dict], estudio: str | None, nom
     return Response(content=contenido,
                     media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                     headers={"Content-Disposition": f'attachment; filename="{tamanos_excel.nombre_archivo(estudio, nombre)}"'})
+
+
+def _texto_listas(conn, ids) -> str:
+    listas = listas_exclusion.por_ids(conn, ids or [])
+    if not listas:
+        return ""
+    return "Excluye empresas con teléfonos de: " + ", ".join(
+        f"{x['nombre']} ({x['n_numeros']:,} números)".replace(",", ".") for x in listas)
 
 
 @router.post("/muestras/marco/tamanos.xlsx")
@@ -446,3 +457,91 @@ def csv_resumen(muestra_id: int, parte_id: int, conn=Depends(get_conn), u: Usuar
     filas, ctx = exportacion.filas_csv(conn, muestra_id, parte_id, u.exportar_contactos)
     return {**ctx["resumen"], "columnas": ctx["cfg"]["csv_ucontact"]["columnas"],
             "puede_exportar_contactos": u.exportar_contactos}
+
+
+# ── D59 · Listas de exclusión de teléfonos ──
+
+@router.post("/listas-exclusion")
+def crear_lista_exclusion(archivo: UploadFile = File(...), nombre: str | None = Form(None), conn=Depends(get_conn),
+                          u: Usuario = Depends(requiere("jefe"))):
+    """Lee el Excel o CSV, guarda los números normalizados y devuelve los conteos y los inválidos."""
+    datos = archivo.file.read(listas_exclusion.MAX_BYTES + 1)
+    return listas_exclusion.crear(conn, datos, archivo.filename or "lista", nombre, u.email)
+
+
+@router.get("/listas-exclusion")
+def listar_listas_exclusion(conn=Depends(get_conn), u: Usuario = Depends(requiere("jefe"))):
+    return listas_exclusion.listar(conn)
+
+
+@router.get("/listas-exclusion/{lista_id}")
+def ver_lista_exclusion(lista_id: int, conn=Depends(get_conn), u: Usuario = Depends(requiere("jefe"))):
+    return listas_exclusion.obtener(conn, lista_id)
+
+
+class NombreLista(BaseModel):
+    nombre: str
+
+
+@router.patch("/listas-exclusion/{lista_id}")
+def renombrar_lista_exclusion(lista_id: int, body: NombreLista, conn=Depends(get_conn),
+                              u: Usuario = Depends(requiere("jefe"))):
+    return listas_exclusion.renombrar(conn, lista_id, body.nombre, u.email)
+
+
+@router.delete("/listas-exclusion/{lista_id}")
+def borrar_lista_exclusion(lista_id: int, conn=Depends(get_conn), u: Usuario = Depends(requiere("jefe"))):
+    return listas_exclusion.borrar(conn, lista_id, u.email)
+
+
+@router.get("/listas-exclusion/{lista_id}/numeros.csv")
+def numeros_lista_exclusion(lista_id: int, conn=Depends(get_conn), u: Usuario = Depends(requiere("jefe"))):
+    """Los números normalizados de la lista, para revisar."""
+    from .. import telefonos
+
+    lista, nums = listas_exclusion.numeros(conn, lista_id)
+    salida = io.StringIO()
+    w = csvmod.writer(salida, delimiter=";")
+    w.writerow(["e164", "nacional"])
+    for e in nums:
+        w.writerow([e, telefonos.nacional(e) or ""])
+    return Response(content=salida.getvalue().encode("utf-8-sig"), media_type="text/csv; charset=utf-8",
+                    headers={"Content-Disposition": f'attachment; filename="lista_exclusion_{lista_id}.csv"',
+                             "X-Renglones": str(len(nums)), "Access-Control-Expose-Headers": "X-Renglones"})
+
+
+class ListasMuestra(BaseModel):
+    listas: list[int]
+
+
+@router.put("/muestras/{muestra_id}/listas-exclusion")
+def listas_muestra(muestra_id: int, body: ListasMuestra, conn=Depends(get_conn), u: Usuario = Depends(requiere("jefe"))):
+    """Cambia las listas de exclusión de una muestra en borrador (el resto de los criterios no se toca)."""
+    m = conn.execute("SELECT * FROM muestra WHERE id = %s FOR UPDATE", (muestra_id,)).fetchone()
+    if m is None:
+        raise HTTPException(404, "Muestra inexistente")
+    if m["estado"] != "borrador":
+        raise HTTPException(409, "Solo se cambian las listas de una muestra en borrador")
+    ids = listas_exclusion.validar(conn, body.listas)
+    criterios = {k: v for k, v in (m["criterios"] or {}).items() if k != "listas_exclusion"}
+    if ids:
+        criterios["listas_exclusion"] = ids
+    conn.execute("UPDATE muestra SET criterios = %s WHERE id = %s", (Jsonb(criterios), muestra_id))
+    auditoria.registrar(conn, u.email, "muestra.listas_exclusion", "muestra", muestra_id, {"listas_exclusion": ids})
+    return {"listas_exclusion": ids, "listas": listas_exclusion.por_ids(conn, ids)}
+
+
+@router.post("/muestras/marco/excluidas-por-lista.csv")
+def excluidas_por_lista_csv(criterios: dict, conn=Depends(get_conn), u: Usuario = Depends(requiere("jefe"))):
+    """P1 (D59): qué empresas del marco actual excluyen las listas, con el número que coincidió."""
+    from .. import telefonos
+
+    filas = muestras.excluidas_por_lista(conn, criterios)
+    salida = io.StringIO()
+    w = csvmod.writer(salida, delimiter=";")
+    w.writerow(["rut", "razon_social", "estrato", "telefono", "lista"])
+    for f in filas:
+        w.writerow([f["rut"], f["razon_social"], f["estrato"], telefonos.nacional(f["e164"]) or f["e164"], f["lista"]])
+    return Response(content=salida.getvalue().encode("utf-8-sig"), media_type="text/csv; charset=utf-8",
+                    headers={"Content-Disposition": f'attachment; filename="excluidas_por_lista_{dt.date.today():%Y%m%d}.csv"',
+                             "X-Renglones": str(len(filas)), "Access-Control-Expose-Headers": "X-Renglones"})
