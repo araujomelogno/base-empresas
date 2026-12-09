@@ -14,7 +14,7 @@ from collections import Counter, defaultdict
 from fastapi import HTTPException
 from psycopg.types.json import Jsonb
 
-from . import auditoria, catalogos, config, criterios as crit, disponibilidad, mantenimiento
+from . import auditoria, catalogos, config, criterios as crit, disponibilidad, listas_exclusion, mantenimiento
 from .db import sin_limite
 
 # Filtros y estratos: ver criterios.py (R4: todo dato de la empresa sirve)
@@ -336,7 +336,8 @@ AVISO_SIN_TELEFONO = crit.AVISO_SIN_TELEFONO
 # Por qué una empresa del marco no se puede sortear (las reglas de bloqueos y el filtro de origen)
 MOTIVOS = {"sin_telefono_discable": "sin teléfono discable", "enfriamiento": "enfriamiento",
            "muestra_activa": "en muestra activa", "no_llamar": "no llamar", "naturaleza_excluida": "naturaleza excluida",
-           "cerrada": "empresa cerrada", "baja": "dada de baja", "filtro_origen": "sin teléfono del origen elegido"}
+           "cerrada": "empresa cerrada", "baja": "dada de baja", "filtro_origen": "sin teléfono del origen elegido",
+           "lista_exclusion": "en lista de exclusión"}
 
 
 def _filtro_origen(conn, universo: list[dict], origenes: list[str], bloqueos: dict) -> None:
@@ -371,6 +372,8 @@ def calcular_marco(conn, criterios: dict, cfg: dict, defs: dict, muestra_id: int
     else:
         bloqueos = _bloqueos(conn, cfg, muestra_id, ids)
     _filtro_origen(conn, universo, criterios.get("origenes") or [], bloqueos)
+    # D59: las empresas con algún teléfono de las listas de exclusión (se recalcula al ver el marco y al sortear)
+    listas_exclusion.aplicar(conn, universo, criterios.get("listas_exclusion") or [], bloqueos)
     etiq = crit.etiquetas(universo, criterios, defs)
     return universo, etiq, bloqueos, con_tel
 
@@ -436,6 +439,30 @@ def no_sorteables(conn, criterios: dict) -> list[dict]:
     return [{"rut": datos[f["id"]]["codigo"], "razon_social": datos[f["id"]]["razon_social"] or "",
              "departamento": datos[f["id"]]["departamento"] or "", "ciiu": datos[f["id"]]["ciiu"] or "", "estrato": e,
              "motivos": reglas} for f, e, reglas in sorted(filas, key=lambda x: (crit.orden_natural(x[1]), x[0]["id"]))]
+
+
+def excluidas_por_lista(conn, criterios: dict) -> list[dict]:
+    """P1 (D59): las empresas del marco que excluyen las listas, con su estrato y el número que coincidió (una fila por
+    número y lista)."""
+    criterios = _validar_criterios(conn, criterios, [], tamanos=False)
+    ids = criterios.get("listas_exclusion") or []
+    if not ids:
+        return []
+    sin_limite(conn, 120)
+    defs = crit.definiciones(conn)
+    universo = _universo(conn, criterios, defs)
+    etiq = crit.etiquetas(universo, criterios, defs)
+    excluidas = listas_exclusion.empresas_excluidas(conn, ids)
+    estrato = {f["id"]: e for f, e in zip(universo, etiq) if f["id"] in excluidas}
+    if not estrato:
+        return []
+    datos = {r["id"]: r for r in conn.execute("SELECT id, codigo, razon_social FROM empresa WHERE id = ANY(%s)",
+                                              (list(estrato),))}
+    coinc = listas_exclusion.coincidencias(conn, ids, list(estrato))
+    return [{"rut": datos[eid]["codigo"], "razon_social": datos[eid]["razon_social"] or "", "estrato": est,
+             "e164": e164, "lista": lista}
+            for eid, est in sorted(estrato.items(), key=lambda x: (crit.orden_natural(x[1]), x[0]))
+            for e164, lista in coinc.get(eid, [])]
 
 
 def _bloqueos(conn, cfg, muestra_id, ids: list[int]):
@@ -531,6 +558,8 @@ def sortear(conn, muestra_id: int, actor: str, semilla: int | None = None) -> di
                  "exclusiones": excl, "estratos": por_estrato, "metodo": metodo,
                  "avisos": avisos, "estratos_no_pedidos": sin_pedir, "sin_telefono": sum(sin_tel.values()),
                  "una_por_grupo": bool(criterios.get("una_por_grupo")), "en_grupos": len(grupos)}
+    if criterios.get("listas_exclusion"):   # D59: qué listas se usaron (los números quedan en la lista, inmutable)
+        resultado["listas_exclusion"] = listas_exclusion.por_ids(conn, criterios["listas_exclusion"])
     conn.execute(
         "UPDATE muestra SET estado = 'activa', semilla = %s, config_version = %s, snapshot_id = %s, resultado = %s,"
         " sorteada_por = %s, sorteada = now() WHERE id = %s",

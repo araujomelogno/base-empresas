@@ -1,6 +1,6 @@
 // Estudios, partes, muestras, reemplazos y CSV para uContact (R1.5, R1.6, R1.7)
 import * as api from '../api.js';
-import { asistente, criteriosTexto, METODOS, motivoTexto } from './sorteo.js';
+import { asistente, criteriosTexto, METODOS, motivoTexto, textoListas, widgetListas } from './sorteo.js';
 import { enriquecer } from './fase2.js';
 import { $, $$, esc, main, toast, num, pct, fecha, fechaHora, rutFmt, est, estDe, etiqueta, pageHeader, stats, tabla, card, modal,
   confirmar, confirmarEscrito, seguirTarea, chips, activarChips, chipsSel, conEspera, pedirTexto } from '../ui.js';
@@ -159,11 +159,14 @@ export async function muestras(ctx, params) {
 
 
 export async function muestra(ctx, id) {
-  const [m, atributos, origenes, ds] = await Promise.all([api.get('/muestras/' + id), api.get('/atributos'), api.get('/origenes-telefono'),
-    api.get('/muestras/datos-sorteo')]);
+  const [m, atributos, origenes, ds, listasApi] = await Promise.all([api.get('/muestras/' + id), api.get('/atributos'), api.get('/origenes-telefono'),
+    api.get('/muestras/datos-sorteo'), ctx.puede('jefe') ? api.get('/listas-exclusion').catch(() => []) : []]);
   const exp = m.exportacion || { origenes: [], orden: 'prioridad' };
   const r = m.resultado || {};
   const tot = (k) => m.avance.reduce((a, x) => a + (x[k] || 0), 0);
+  // D59: las listas que usó el sorteo (guardadas en el resultado) o, en borrador, las de la API
+  const listas = [...(r.listas_exclusion || []), ...listasApi.filter(l => !(r.listas_exclusion || []).some(x => x.id === l.id))];
+  const bajarLista = (l) => ctx.puede('jefe') ? ` <a class="link" href="javascript:void 0" data-bajar-lista="${l.id}" title="Descargar los números">⬇</a>` : '';
   main().innerHTML = pageHeader(m.nombre, '', `<a class="link" href="#/estudios/${m.estudio_id}">${esc(m.estudio_nombre)}</a> · ${estDe('muestra', m.estado)} · semilla <span class="mono">${m.semilla ?? '—'}</span> · configuración v${m.config_version ?? '—'} · snapshot #${m.snapshot_id ?? '—'}`,
     (m.estado === 'borrador' && ctx.puede('jefe') ? `<button class="btn btn-outline" id="mu-marco">Ver marco disponible</button><button class="btn btn-orange" id="mu-sortear">Sortear</button>` : '') +
     (m.estado !== 'borrador' ? `<button class="btn btn-outline" id="mu-verificar">Verificar reproducibilidad</button>` : '') +
@@ -179,6 +182,7 @@ export async function muestra(ctx, id) {
     (m.n_items_borrados ? `<div class="alert alert-warn"><span><strong>${num(m.n_items_borrados)} empresa${m.n_items_borrados > 1 ? 's' : ''}
       borrada${m.n_items_borrados > 1 ? 's' : ''} después del sorteo.</strong> El marco congelado no cambia: «Verificar reproducibilidad» las tiene en cuenta.</span></div>` : '') +
     ((m.avisos || []).length ? `<div class="alert alert-warn"><span>${m.avisos.map(esc).join('<br>')}</span></div>` : '') +
+    (m.estado === 'borrador' && ctx.puede('jefe') ? card('Excluir empresas con estos teléfonos', '<div id="mu-listas"></div>') : '') +
     `<div id="mu-marco-res"></div>` +
     (r.avisos && r.avisos.length ? `<div class="alert alert-warn"><div><strong>Avisos del sorteo</strong><ul class="aviso-lista">${r.avisos.map(a => `<li>${esc(a)}</li>`).join('')}</ul></div></div>` : '') +
     stats([[tot('titulares'), 'Titulares', 's-total'], [tot('liberados'), 'Liberados', 's-free'], [tot('llamados'), 'Con llamadas', ''],
@@ -186,7 +190,9 @@ export async function muestra(ctx, id) {
     `<div id="mu-enr"></div>` +
     `<div class="grid-2">${card('No sorteables al sortear', tabla([{ t: 'Motivo', f: x => esc(x[0] === 'total_excluidas' ? 'Total de no sorteables' : motivoTexto(x[0])) }, { t: 'Empresas', cls: 'num', f: x => num(x[1]) }],
       Object.entries(r.exclusiones || {}).sort((a, b) => b[1] - a[1]), 'Ninguna') + `<div class="card-body small muted">Universo que cumplía los filtros: <strong>${num(r.universo)}</strong> · sorteables: <strong>${num(r.marco)}</strong>
-      · método: <strong>${esc(METODOS[(m.criterios || {}).metodo || 'aleatorio'])}</strong><br>Criterios: ${criteriosTexto(m.criterios || {}, ds.datos, origenes)}
+      · método: <strong>${esc(METODOS[(m.criterios || {}).metodo || 'aleatorio'])}</strong><br>Criterios: <span id="mu-criterios">${criteriosTexto(m.criterios || {}, ds.datos, origenes, listas)}</span>
+      ${(r.listas_exclusion || []).length ? `<br>Excluidas por lista: <strong>${num((r.exclusiones || {}).lista_exclusion || 0)}</strong> empresa${((r.exclusiones || {}).lista_exclusion || 0) === 1 ? '' : 's'}
+        (${r.listas_exclusion.map(l => esc(textoListas([l.id], [l])) + bajarLista(l)).join(', ')})` : ''}
       ${r.incluir_sin_telefono ? `<br>Entraron <strong>${num(r.sin_telefono || 0)}</strong> empresas sin teléfono discable (la muestra las incluye).` : ''}
       ${m.template_id ? `<br>Armada desde un template (#${m.template_id}); guarda su propia copia de los criterios.` : ''}
       ${r.una_por_grupo ? `<br>Como máximo una empresa por grupo económico (${num(r.en_grupos || 0)} empresas del marco están en algún grupo).` : ''}</div>`, '', true)}
@@ -298,6 +304,19 @@ export async function muestra(ctx, id) {
         nombre: $('#t-nombre', b).value, descripcion: $('#t-desc', b).value || null }) }] });
     if (r) toast(r.avisos && r.avisos.length ? `Template guardado. Se quitó lo que ya no existe: ${r.avisos.join('; ')}` : 'Template guardado', 'ok');
   };
+  $$('[data-bajar-lista]').forEach(a => a.onclick = () => api.descargar(`/listas-exclusion/${a.dataset.bajarLista}/numeros.csv`).catch(e => toast(e.message, 'err')));
+  // D59: en borrador, las listas de exclusión se cambian acá (el resto de los criterios queda como se guardó)
+  if ($('#mu-listas')) widgetListas($('#mu-listas'), { ids: (m.criterios || {}).listas_exclusion || [], todas: listasApi, titulo: false,
+    onCambio: async (ids) => {
+      try {
+        await api.put(`/muestras/${id}/listas-exclusion`, { listas: ids });
+        m.criterios = { ...m.criterios, listas_exclusion: ids };
+        if (!ids.length) delete m.criterios.listas_exclusion;
+        $('#mu-criterios').innerHTML = criteriosTexto(m.criterios, ds.datos, origenes, listasApi);
+        $('#mu-marco-res').innerHTML = '';
+        toast('Listas de exclusión guardadas en la muestra', 'ok');
+      } catch (e) { toast(e.message, 'err'); }
+    } });
   $('#mu-excel').onclick = (ev) => conEspera(ev.target, 'Armando el Excel…', () => api.descargar(`/muestras/${id}/tamanos.xlsx`));
   if ($('#mu-marco')) $('#mu-marco').onclick = async (ev) => {
     const x = await conEspera(ev.target, 'Recuperando el marco disponible…', () => api.post('/muestras/marco', m.criterios));

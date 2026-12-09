@@ -21,7 +21,7 @@ from decimal import Decimal, InvalidOperation
 
 from fastapi import HTTPException
 
-from . import catalogos
+from . import catalogos, listas_exclusion
 
 SIN_DATO = "(sin dato)"
 OTROS = "Otros"
@@ -223,6 +223,7 @@ def validar(conn, c: dict, avisos: list | None = None, tamanos: bool = True) -> 
         for o in sorted(set(origenes) - conocidos):
             problema(f"Se quitó el origen {o}: ya no existe")
         origenes = [o for o in origenes if o in conocidos]
+    listas = listas_exclusion.validar(conn, c.get("listas_exclusion"), problema)   # D59
     por, estratos_def = [], {}
     for k in c.get("estratificar_por") or []:
         meta = defs.get(k)
@@ -283,6 +284,8 @@ def validar(conn, c: dict, avisos: list | None = None, tamanos: bool = True) -> 
         salida["orden_sistematico"] = list(ORDEN_SISTEMATICO)
     if c.get("una_por_grupo"):  # Fase 2, B4 (Q3): la pantalla la trae marcada; sin la clave, como antes
         salida["una_por_grupo"] = True
+    if listas:   # D59: sin la clave, sin listas (los criterios de las muestras viejas no cambian)
+        salida["listas_exclusion"] = listas
     return salida
 
 

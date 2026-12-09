@@ -412,7 +412,7 @@ Cada **parte** es una encuesta de Alchemer con su survey ID, su link base y su r
 Desde el estudio, **Nueva muestra**:
 
 0. **Partir de un template** (opcional): elegí uno y los pasos 1 a 3 se completan con sus valores. Todo se puede ajustar antes de sortear (ver «Templates de sorteo»).
-1. **Filtros:** «+ Agregar filtro» ofrece cualquier dato de la empresa (ver «Filtros y estratos»), los orígenes de los teléfonos, «Incluir la base provisoria» y «Como máximo una empresa por grupo económico» (marcada: si sale una empresa de un grupo que ya tiene otra en la muestra, se saltea y sigue la siguiente del orden). Sin filtros entra toda la base.
+1. **Filtros:** «+ Agregar filtro» ofrece cualquier dato de la empresa (ver «Filtros y estratos»), los orígenes de los teléfonos, «Incluir la base provisoria» y «Como máximo una empresa por grupo económico» (marcada: si sale una empresa de un grupo que ya tiene otra en la muestra, se saltea y sigue la siguiente del orden). Abajo, **Excluir empresas con estos teléfonos** deja afuera a las empresas que tienen algún número de una lista subida en Excel o CSV (ver «Excluir empresas con una lista de teléfonos»). Sin filtros entra toda la base.
 2. **Estratos:** «+ Agregar estrato» con cualquier dato, y **Ver marco disponible**. El sistema muestra cuántas empresas cumplen los filtros, cuántas son **sorteables** y cuántas **no sorteables**, con el motivo (ver «El marco: sorteables y no sorteables»).
 3. **Tamaño por estrato:** el **método de sorteo** (ver «Sorteo sistemático por CIIU»), y titulares y reemplazos de cada estrato: a mano, con "Aplicar a todos" o con el **Excel de tamaños** (ver abajo). Opcionalmente, una semilla. **Guardar como template…** guarda los pasos 1 a 3 para la próxima vez.
 
@@ -430,7 +430,7 @@ Al tocar **Crear y sortear** el sistema congela el marco (snapshot), aplica las 
 
 ### El marco: sorteables y no sorteables
 
-El marco tiene **todas** las empresas que cumplen los filtros, repartidas en sus estratos. Algunas no se pueden sortear: no tienen teléfono discable, están en enfriamiento o en otra muestra activa, piden no ser llamadas, su naturaleza está excluida, cerraron, o no tienen un teléfono del origen elegido. La tabla del paso 3 dice, para cada estrato:
+El marco tiene **todas** las empresas que cumplen los filtros, repartidas en sus estratos. Algunas no se pueden sortear: no tienen teléfono discable, están en enfriamiento o en otra muestra activa, piden no ser llamadas, su naturaleza está excluida, cerraron, no tienen un teléfono del origen elegido o tienen un número de una lista de exclusión («en lista de exclusión»). La tabla del paso 3 dice, para cada estrato:
 
 | Columna | Qué es |
 | --- | --- |
@@ -504,6 +504,51 @@ Las empresas sin teléfono discable no se sortean (ver «El marco: sorteables y 
 - En la muestra, **Empresas de la muestra → Sin teléfono** las lista, para completarlas desde la ficha. En cuanto tienen un número, la próxima exportación lo incluye.
 - El CSV «Una fila por empresa» las trae con las columnas de teléfono vacías; «Una fila por número» no (no tienen números).
 - Las muestras sorteadas antes de noviembre de 2026 con la opción «Incluir empresas sin teléfono» siguen diciendo cuántas entraron.
+
+### Excluir empresas con una lista de teléfonos
+
+Para que una muestra no llame a ciertos números (los que se usaron en otro estudio fuera del sistema, los que pidió un cliente, una lista de «no llamar»), subilos en el paso 1, en **Excluir empresas con estos teléfonos**. Toda empresa que tenga **alguno** de esos números vinculado, en cualquiera de sus teléfonos, queda **no sorteable** con el motivo **«en lista de exclusión»**: no sale ni como titular ni como reemplazo. Se excluye la empresa entera, aunque tenga otros teléfonos.
+
+1. **Subir lista (Excel o CSV)** y elegí el archivo. Mientras se lee aparece «Leyendo la lista…».
+2. Un recuadro dice cuántas **filas se leyeron**, cuántos **números válidos**, **inválidos** y **repetidos** había, y de los válidos **cuántos están en la base y a cuántas empresas** están vinculados. **Ver inválidos** lista la fila, el valor y el motivo de cada uno; los inválidos no se guardan y no impiden seguir. Revisalo antes de seguir: si casi nada está en la base, puede que hayas subido la columna equivocada.
+3. La lista queda como un chip con su nombre (el del archivo) y su cantidad de números: **⬇** baja los números normalizados, **✎** le cambia el nombre y **×** la quita de la muestra (no la borra).
+4. Se pueden agregar varias: una empresa queda afuera si tiene un número en **cualquiera** de ellas. **Elegir una lista existente** ofrece las que ya se subieron, con su fecha y quién la subió, para no volver a subirla.
+5. **Ver marco disponible**: las excluidas cuentan en **No sorteables**, con el motivo «en lista de exclusión», en el total y en cada estrato. **Qué empresas excluyen las listas** baja un CSV con el RUT, la razón social, el estrato, el número que coincidió y la lista.
+
+![Una lista recién subida: filas, válidos, inválidos, repetidos y cuántos están en la base](img/88-lista-subida.png)
+
+![Ver inválidos: la fila, el valor y el motivo](img/89-lista-invalidos.png)
+
+![Dos listas en el paso 1](img/90-lista-chips.png)
+
+![El marco: «en lista de exclusión» entre los motivos de no sorteables](img/91-marco-lista-exclusion.png)
+
+**El archivo.**
+
+| Qué | Cómo se lee |
+| --- | --- |
+| Formato | `.xlsx`, `.xls` o `.csv` (separado por coma o punto y coma). Se usa la primera hoja |
+| Columna | La que se llame teléfono, número, tel o celular (sin importar mayúsculas ni tildes). Si ninguna se llama así, la primera columna |
+| Filas | Una por número. Se ignoran las vacías y la de encabezado; si el archivo no tiene encabezado, la primera fila también cuenta |
+| Números | Con espacios, puntos, guiones, paréntesis, `+598` o `598`: `099 123 456`, `+598 99123456` y `99123456` son el mismo celular. Las celdas numéricas de Excel se leen sin decimales ni notación científica, y a un celular al que Excel le sacó el 0 se le agrega |
+| Repetidos | Un número que aparece varias veces cuenta una vez; «repetidos» dice cuántos números aparecían más de una vez |
+| Límites | Hasta 100.000 números y 10 MB por archivo. Si se pasa, el archivo se rechaza con el motivo |
+
+**Al sortear.** La regla se vuelve a calcular: si entre que miraste el marco y sorteaste se le vinculó un número de la lista a otra empresa, esa también queda afuera. En el detalle de la muestra, **No sorteables al sortear** dice «Excluidas por lista: N empresas» con el nombre de cada lista y su enlace para bajar los números. «Verificar reproducibilidad» funciona igual: las excluidas nunca entran al marco congelado.
+
+![El informe del sorteo con las excluidas por lista](img/92-sorteo-excluidas-por-lista.png)
+
+**Muestras en borrador y templates.** Una muestra que quedó en borrador muestra la misma sección en su detalle, para cambiar las listas antes de sortear. Un template guarda sus listas: al aplicarlo, quedan en el paso 1 y el marco da lo mismo. El resumen de criterios dice «excluye empresas con teléfonos de: lista A (1.234 números), lista B (56 números)».
+
+![Una muestra en borrador: las listas se cambian en su detalle](img/93-borrador-listas.png)
+
+**Las listas no cambian.** Subir otro archivo crea otra lista; así, una muestra o un template que usa una lista no cambia por debajo. En **Templates de sorteo**, la tabla **Listas de exclusión de teléfonos** permite bajar los números o **Borrar** una lista. No se puede borrar mientras la use una muestra (de cualquier estado) o un template: el mensaje dice cuál. Si la muestra que la usaba se borra, la lista se puede borrar.
+
+![Templates de sorteo: las listas de exclusión](img/94-templates-listas.png)
+
+> **Ojo con los números compartidos.** Si la lista tiene el número de un intermediario (un estudio contable, una central), se excluyen **todas** las empresas que lo tienen vinculado. El recuadro de la subida dice a cuántas empresas están vinculados los números, y el CSV de «Qué empresas excluyen las listas» lo muestra empresa por empresa.
+
+Ni la Auditoría ni los registros guardan los números de la lista: solo su nombre y los conteos.
 
 ### Templates de sorteo
 
@@ -853,7 +898,8 @@ Registro inalterable de cargas, fusiones, exclusiones, sorteos, exportaciones, i
 | --- | --- |
 | Disponibilidad guardada | La disponibilidad de cada empresa, calculada al cambiar algo que la afecta y guardada, para que el buscador no la recalcule en cada búsqueda. La ficha y el sorteo la calculan en el momento |
 | Estadísticas de la base | Lo que Postgres sabe de cada tabla (cuántas filas, qué valores) para elegir cómo buscar. Se actualizan solas al terminar cada operación grande |
-| Sorteable | Empresa del marco que puede salir sorteada: no la bloquea ninguna regla (sin teléfono, enfriamiento, muestra activa, no llamar, naturaleza excluida, cerrada) ni el filtro de origen |
+| Sorteable | Empresa del marco que puede salir sorteada: no la bloquea ninguna regla (sin teléfono, enfriamiento, muestra activa, no llamar, naturaleza excluida, cerrada), el filtro de origen ni una lista de exclusión |
+| Lista de exclusión | Archivo de teléfonos subido en el paso 1 de una muestra: las empresas con alguno de esos números quedan no sorteables («en lista de exclusión»). Se guarda con la muestra y el template y no cambia |
 | Sorteo sistemático | Método que ordena el estrato por CIIU y toma una empresa cada N/n: la muestra recorre todas las actividades. El reemplazo de cada titular es su vecino en la lista |
 | RUT no verificado | Identificador de 6 a 11 dígitos (por ejemplo, una cédula) aceptado sin controlar el registro ni el dígito verificador. Se filtra en Empresas y el tablero de calidad lo cuenta aparte |
 | Ítem de muestra | Una empresa sorteada en una muestra, con su estrato, rol (titular o reemplazo) y orden |
